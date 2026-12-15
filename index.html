@@ -905,16 +905,29 @@
                                                                     ))}
                                                                 </div>
 
-                                                                {/* Signature + 3D Gold Seal */}
+                                                                {/* Signature + NWE School Logo Official Seal */}
                                                                 <div className="flex items-end justify-between gap-4 pt-3 border-t-2 border-amber-300/70">
                                                                     <div>
                                                                         <div className="font-black text-base italic text-slate-800">{judgeName || 'Pokémon League Judge'}</div>
-                                                                        <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">League Judge • {todayStr}</div>
+                                                                        <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">New World English • {todayStr}</div>
                                                                     </div>
-                                                                    <div className="w-16 h-16 rounded-full bg-gradient-to-br from-yellow-300 via-amber-400 to-orange-500 border-4 border-amber-200 shadow-lg flex flex-col items-center justify-center text-amber-950 shrink-0 rotate-[-8deg]">
-                                                                        <span className="text-lg leading-none">🏆</span>
-                                                                        <span className="text-[7px] font-black uppercase tracking-wider leading-tight">Official</span>
-                                                                        <span className="text-[7px] font-black uppercase tracking-wider leading-tight">Seal</span>
+                                                                    <div className="relative w-24 h-24 rounded-full bg-gradient-to-br from-yellow-300 via-amber-400 to-orange-500 p-1 shadow-xl shrink-0 flex items-center justify-center border-2 border-amber-600/70">
+                                                                        <svg viewBox="0 0 120 120" className="absolute inset-0 w-full h-full pointer-events-none">
+                                                                            <defs>
+                                                                                <path id={`sealTop_${p.id}`} d="M 16,60 A 44,44 0 1,1 104,60" />
+                                                                                <path id={`sealBot_${p.id}`} d="M 104,60 A 44,44 0 1,1 16,60" />
+                                                                            </defs>
+                                                                            <circle cx="60" cy="60" r="56" fill="none" stroke="#92400e" strokeWidth="1.5" strokeDasharray="3 2" />
+                                                                            <text fill="#78350f" fontSize="8.5" fontWeight="900" letterSpacing="1.4">
+                                                                                <textPath href={`#sealTop_${p.id}`} startOffset="50%" textAnchor="middle">★ NEW WORLD ENGLISH ★</textPath>
+                                                                            </text>
+                                                                            <text fill="#78350f" fontSize="8" fontWeight="900" letterSpacing="1.6">
+                                                                                <textPath href={`#sealBot_${p.id}`} startOffset="50%" textAnchor="middle">• OFFICIAL SEAL •</textPath>
+                                                                            </text>
+                                                                        </svg>
+                                                                        <div className="w-14 h-14 rounded-full bg-white shadow-inner flex items-center justify-center p-1 border-2 border-amber-500/80 relative z-10">
+                                                                            <SafeImg src="./nwe-logo.png" className="w-full h-full object-contain" alt="New World English Logo" />
+                                                                        </div>
                                                                     </div>
                                                                 </div>
                                                             </div>
