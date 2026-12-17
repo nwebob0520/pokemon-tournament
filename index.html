@@ -80,6 +80,7 @@
         const SFX = window.SoundStudio;
         const STORAGE_KEY = 'poke_league_stadium_v1';
         const ROSTERS_KEY = 'poke_league_nwe_rosters_v1';
+        const ARCHIVES_KEY = 'poke_league_nwe_archives_v1';
         const LIVE_CHANNEL = 'pokemon_league_live_v1';
         const IS_PROJECTOR_WINDOW = new URLSearchParams(window.location.search).get('projector') === '1';
         const uid = () => 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
@@ -121,10 +122,22 @@
                 } catch (e) { return { classes: [], studentMemory: {} }; }
             }, []);
 
+            const savedArchiveList = useMemo(() => {
+                try {
+                    const a = JSON.parse(localStorage.getItem(ARCHIVES_KEY));
+                    return Array.isArray(a) ? a : [];
+                } catch (e) { return []; }
+            }, []);
+
             const [savedClasses, setSavedClasses] = useState(savedRosters.classes);
             const [studentMemory, setStudentMemory] = useState(savedRosters.studentMemory);
+            const [savedArchives, setSavedArchives] = useState(savedArchiveList);
             const [classNameInput, setClassNameInput] = useState('');
             const [studentBankOpen, setStudentBankOpen] = useState(false);
+            const [archivesModalOpen, setArchivesModalOpen] = useState(false);
+            const [viewingArchiveId, setViewingArchiveId] = useState(null);
+            const [logFilterPlayer, setLogFilterPlayer] = useState('all');
+            const [archiveFilterPlayer, setArchiveFilterPlayer] = useState('all');
 
             const [title, setTitle] = useState(saved.title || 'New World English — Pokémon League');
             const [theme, setTheme] = useState(saved.theme || 'daylight'); // 'daylight' | 'arena'
@@ -200,6 +213,63 @@
                     localStorage.setItem(ROSTERS_KEY, JSON.stringify({ classes: savedClasses, studentMemory }));
                 } catch (e) {}
             }, [savedClasses, studentMemory]);
+
+            useEffect(() => {
+                if (IS_PROJECTOR_WINDOW) return;
+                try {
+                    localStorage.setItem(ARCHIVES_KEY, JSON.stringify(savedArchives));
+                } catch (e) {}
+            }, [savedArchives]);
+
+            const saveCurrentToArchive = (customNote = '') => {
+                if (swissRounds.length === 0) return showToast('Play at least 1 round before saving to Archive!', 'warning');
+                const rows = E.buildMatchLogRows(players, swissRounds, bracket);
+                const snap = {
+                    id: uid(),
+                    savedAt: Date.now(),
+                    dateLabel: new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+                    title: customNote ? `${title} (${customNote})` : title,
+                    players, settings, swissRounds, bracket,
+                    championName: podium.first ? podium.first.name : null,
+                    roundCount: swissRounds.length,
+                    matchCount: rows.length,
+                };
+                setSavedArchives((prev) => [snap, ...prev]);
+                SFX.play('heal', soundEnabled);
+                showToast(`📚 Saved "${snap.title}" (${rows.length} matches) to local Archive!`, 'success');
+            };
+
+            const downloadMatchLogCSV = (tTitle, rows) => {
+                const csv = '\uFEFF' + E.formatMatchLogCSV(tTitle, rows);
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = `${String(tTitle || 'pokemon-league').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-rounds.csv`;
+                a.click();
+                showToast('📊 Downloaded CSV (opens in Excel & Google Sheets)!', 'success');
+            };
+
+            const copyMatchLogText = async (tTitle, rows) => {
+                const txt = E.formatMatchLogText(tTitle, rows);
+                try { await navigator.clipboard.writeText(txt); } catch (e) {
+                    const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+                }
+                showToast('📋 Full round-by-round Match Log copied!', 'success');
+            };
+
+            const restoreArchive = (arch) => {
+                setTitle(arch.title);
+                setPlayers(arch.players || []);
+                setSettings(arch.settings || settings);
+                setSwissRounds(arch.swissRounds || []);
+                setViewingRound(Math.max(0, (arch.swissRounds || []).length - 1));
+                setBracket(arch.bracket || null);
+                setView(arch.bracket ? 'bracket' : 'log');
+                setArchivesModalOpen(false);
+                setViewingArchiveId(null);
+                SFX.play('dex', soundEnabled);
+                showToast(`📂 Re-opened "${arch.title}"!`, 'success');
+            };
 
             const rememberStudents = (trainerList) => {
                 if (!trainerList || trainerList.length === 0) return;
@@ -915,6 +985,10 @@
                                         <button onClick={() => setMenuModal(false)} className="text-2xl font-black opacity-60 hover:opacity-100">✕</button>
                                     </div>
                                     <div className="flex flex-col gap-2.5">
+                                        {swissRounds.length > 0 && (
+                                            <button onClick={() => { saveCurrentToArchive(); setMenuModal(false); }} className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black">📚 Save Rounds to Archive</button>
+                                        )}
+                                        <button onClick={() => { setMenuModal(false); setArchivesModalOpen(true); setViewingArchiveId(null); }} className="py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black">🗂️ Past Tournaments ({savedArchives.length})</button>
                                         <button onClick={exportBackup} className="py-3 rounded-xl bg-blue-600 text-white font-black">⬇️ Download JSON Backup</button>
                                         <label className="py-3 rounded-xl bg-slate-200 text-slate-800 font-black text-center cursor-pointer">
                                             ⬆️ Restore from Backup
@@ -926,6 +1000,110 @@
                                 </div>
                             </div>
                         )}
+
+                        {/* Past Tournaments Archive Modal */}
+                        {archivesModalOpen && (() => {
+                            const activeArch = viewingArchiveId ? savedArchives.find((a) => a.id === viewingArchiveId) : null;
+                            const archRows = activeArch ? E.buildMatchLogRows(activeArch.players, activeArch.swissRounds, activeArch.bracket) : [];
+                            const filteredArchRows = archiveFilterPlayer === 'all'
+                                ? archRows
+                                : archRows.filter((r) => r.p1Id === archiveFilterPlayer || r.p2Id === archiveFilterPlayer);
+                            return (
+                                <div className="no-print fixed inset-0 z-[58] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5" onClick={() => setArchivesModalOpen(false)}>
+                                    <div role="dialog" aria-label="Past Tournaments Archive" className={`rounded-3xl max-w-4xl w-full p-5 sm:p-6 border-4 border-yellow-400 shadow-2xl max-h-[88vh] flex flex-col ${dark ? 'bg-slate-900 text-white' : 'bg-white text-slate-800'}`} onClick={(e) => e.stopPropagation()}>
+                                        <div className="flex justify-between items-center mb-3 pb-2 border-b border-slate-500/20">
+                                            <div className="flex items-center gap-2">
+                                                {activeArch && (
+                                                    <button onClick={() => { setViewingArchiveId(null); setArchiveFilterPlayer('all'); }} className="px-3 py-1 rounded-xl bg-slate-500/20 font-black text-xs">← All Saved</button>
+                                                )}
+                                                <h3 className="text-xl sm:text-2xl font-black">
+                                                    {activeArch ? `📜 ${activeArch.title}` : `📚 Past Tournaments Archive (${savedArchives.length})`}
+                                                </h3>
+                                            </div>
+                                            <button onClick={() => setArchivesModalOpen(false)} className="text-2xl font-black opacity-60 hover:opacity-100">✕</button>
+                                        </div>
+
+                                        {!activeArch ? (
+                                            <div className="overflow-y-auto space-y-2.5 flex-1 pr-1">
+                                                {savedArchives.length === 0 ? (
+                                                    <div className="text-center py-14 opacity-60 font-bold">
+                                                        No saved tournaments yet.<br />
+                                                        <span className="text-xs">During or after a tournament, open the <strong>📜 Match Log</strong> tab and click <strong>💾 Save to Archive</strong> to keep a permanent record on this computer!</span>
+                                                    </div>
+                                                ) : savedArchives.map((arch) => (
+                                                    <div key={arch.id} className={`p-4 rounded-2xl border-2 flex flex-wrap justify-between items-center gap-3 ${subBg}`}>
+                                                        <div>
+                                                            <div className="font-black text-base">{arch.title}</div>
+                                                            <div className={`text-xs font-bold ${mutedText}`}>
+                                                                {arch.dateLabel} • {arch.players?.length || 0} Trainers • {arch.roundCount || 0} Rounds ({arch.matchCount || 0} matches)
+                                                                {arch.championName && <span className="ml-2 text-amber-500 font-black">👑 {arch.championName}</span>}
+                                                            </div>
+                                                        </div>
+                                                        <div className="flex flex-wrap gap-1.5">
+                                                            <button onClick={() => { setViewingArchiveId(arch.id); setArchiveFilterPlayer('all'); }} className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black">👀 View Rounds</button>
+                                                            <button onClick={() => downloadMatchLogCSV(arch.title, E.buildMatchLogRows(arch.players, arch.swissRounds, arch.bracket))} className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black">📊 CSV</button>
+                                                            <button onClick={() => restoreArchive(arch)} className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-black">📂 Re-open</button>
+                                                            <button onClick={() => setSavedArchives((prev) => prev.filter((x) => x.id !== arch.id))} title="Delete archive" className="px-2.5 py-1.5 rounded-xl bg-red-500/15 text-red-500 text-xs font-black">✕</button>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-col flex-1 min-h-0">
+                                                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="text-xs font-black uppercase opacity-70">Check Student:</span>
+                                                        <select value={archiveFilterPlayer} onChange={(e) => setArchiveFilterPlayer(e.target.value)}
+                                                            className={`border-2 rounded-xl px-3 py-1.5 text-xs font-black ${dark ? 'bg-slate-800 border-slate-600 text-white' : 'bg-white border-slate-300 text-slate-800'}`}>
+                                                            <option value="all">All Trainers ({activeArch.players?.length || 0})</option>
+                                                            {(activeArch.players || []).map((p) => <option key={p.id} value={p.id}>{p.name} ({p.pokemon?.name})</option>)}
+                                                        </select>
+                                                    </div>
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        <button onClick={() => downloadMatchLogCSV(activeArch.title, filteredArchRows)} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-black">📊 Download CSV</button>
+                                                        <button onClick={() => copyMatchLogText(activeArch.title, filteredArchRows)} className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-black">📋 Copy Log</button>
+                                                        <button onClick={() => restoreArchive(activeArch)} className="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-black">📂 Re-open</button>
+                                                    </div>
+                                                </div>
+                                                <div className="overflow-y-auto flex-1 rounded-2xl border-2 border-slate-500/30">
+                                                    <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                                                        <thead className="sticky top-0 bg-slate-800 text-white uppercase text-[10px] tracking-wider">
+                                                            <tr>
+                                                                <th className="p-2.5">Round</th>
+                                                                <th className="p-2.5">Table</th>
+                                                                <th className="p-2.5">Trainer 1</th>
+                                                                <th className="p-2.5">Trainer 2</th>
+                                                                <th className="p-2.5">Result</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {filteredArchRows.map((r) => (
+                                                                <tr key={`${r.stage}_${r.roundLabel}_${r.id}`} className="border-b border-slate-500/20 font-bold">
+                                                                    <td className="p-2.5 font-black whitespace-nowrap">{r.stage === 'Playoffs' ? '🏆 ' : ''}{r.roundLabel}</td>
+                                                                    <td className="p-2.5 opacity-75">{r.stage === 'Swiss' ? `Table ${r.table}` : r.stage}</td>
+                                                                    <td className={`p-2.5 capitalize ${r.result === 'p1' || r.result === 'bye' ? 'text-emerald-500 font-black' : ''}`}>
+                                                                        {r.p1Name} <span className="text-[10px] opacity-60">({r.p1Pokemon})</span>
+                                                                    </td>
+                                                                    <td className={`p-2.5 capitalize ${r.result === 'p2' ? 'text-emerald-500 font-black' : ''}`}>
+                                                                        {r.p2Name}{r.p2Pokemon ? <span className="text-[10px] opacity-60"> ({r.p2Pokemon})</span> : ''}
+                                                                    </td>
+                                                                    <td className="p-2.5 whitespace-nowrap">
+                                                                        {r.outcome === 'Win' && <span className="bg-emerald-500/20 text-emerald-500 px-2 py-0.5 rounded-full text-xs font-black">⭐ {r.winner} Won{r.gameScore ? ` (${r.gameScore})` : ''}</span>}
+                                                                        {r.outcome === 'Draw' && <span className="bg-amber-400/20 text-amber-500 px-2 py-0.5 rounded-full text-xs font-black">🤝 Draw</span>}
+                                                                        {r.outcome === 'Bye' && <span className="bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full text-xs font-black">Free Win (Bye)</span>}
+                                                                        {r.outcome === 'Pending' && <span className="opacity-50 text-xs">Pending</span>}
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })()}
 
                         {/* Local Student Partner Bank Modal */}
                         {studentBankOpen && (
@@ -1274,6 +1452,9 @@
                     <div className="max-w-6xl mx-auto mt-6 px-3 relative z-10">
                         {renderOverlays()}
                         <div className="flex flex-wrap justify-end gap-2 mb-3">
+                            <button onClick={() => { setArchivesModalOpen(true); setViewingArchiveId(null); }} className={`px-3.5 py-1.5 rounded-full text-xs font-black border-2 ${dark ? 'bg-indigo-900/70 border-indigo-400 text-indigo-200' : 'bg-indigo-50 border-indigo-300 text-indigo-700'}`}>
+                                📚 Past Tournaments ({savedArchives.length})
+                            </button>
                             <button onClick={() => setTheme(dark ? 'daylight' : 'arena')} className={`px-3.5 py-1.5 rounded-full text-xs font-black border-2 ${dark ? 'bg-slate-800 border-yellow-400 text-yellow-300' : 'bg-white border-slate-300 text-slate-700'}`}>
                                 {dark ? '🌙 Night Arena' : '☀️ Daylight Stadium'}
                             </button>
@@ -1632,6 +1813,10 @@
                             className={`flex-1 py-4 font-black uppercase tracking-wider text-xs sm:text-sm border-r-2 ${dark ? 'border-slate-700' : 'border-slate-200'} ${view === 'standings' ? 'bg-red-500 text-white' : mutedText}`}>
                             📊 Standings &amp; OMW%
                         </button>
+                        <button onClick={() => { SFX.play('click', soundEnabled); setView('log'); }}
+                            className={`flex-1 py-4 font-black uppercase tracking-wider text-xs sm:text-sm ${bracket !== null ? 'border-r-2 ' + (dark ? 'border-slate-700' : 'border-slate-200') : ''} ${view === 'log' ? 'bg-indigo-600 text-white' : mutedText}`}>
+                            📜 Match Log
+                        </button>
                         {bracket !== null && (
                             <button onClick={() => { SFX.play('click', soundEnabled); setView('bracket'); }}
                                 className={`flex-1 py-4 font-black uppercase tracking-wider text-xs sm:text-sm ${view === 'bracket' ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950' : 'text-amber-500 bg-amber-400/10'}`}>
@@ -1833,6 +2018,8 @@
                                         </div>
 
                                         <div className="no-print flex flex-wrap justify-center gap-3 mt-7">
+                                            <button onClick={() => saveCurrentToArchive()} className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm">💾 Save Rounds to Archive</button>
+                                            <button onClick={() => downloadMatchLogCSV(title, E.buildMatchLogRows(players, swissRounds, bracket))} className="px-5 py-3 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-black text-sm">📊 Download Rounds CSV</button>
                                             <button onClick={copySummary} className="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-black text-sm">{copied ? '✅ Copied!' : '📋 Copy Results Summary'}</button>
                                             <button onClick={() => setCertTargets(standings)} className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm">🖨️ Print All Certificates</button>
                                             <button onClick={() => { fireConfetti(); SFX.play('fanfare', soundEnabled); if (podium.first) SFX.playCry(podium.first.pokemon.dexId || podium.first.pokemon.id, soundEnabled); }}
@@ -1893,6 +2080,78 @@
                                 )}
                             </div>
                         )}
+
+                        {/* 4. FULL MATCH LOG (WHO PLAYED WHO & WIN/LOSE HISTORY) */}
+                        {view === 'log' && (() => {
+                            const allRows = E.buildMatchLogRows(players, swissRounds, bracket);
+                            const rows = logFilterPlayer === 'all'
+                                ? allRows
+                                : allRows.filter((r) => r.p1Id === logFilterPlayer || r.p2Id === logFilterPlayer);
+                            return (
+                                <div>
+                                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-5 pb-4 border-b-2 border-slate-500/20">
+                                        <div>
+                                            <h2 className="text-3xl font-black">📜 Match History &amp; Rounds Log</h2>
+                                            <p className={`text-xs font-bold mt-0.5 ${mutedText}`}>Check who played who and every win, loss, draw, or bye across all rounds.</p>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <button onClick={() => saveCurrentToArchive()} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs">💾 Save to Local Archive</button>
+                                            <button onClick={() => downloadMatchLogCSV(title, rows)} className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-black text-xs">📊 Download CSV</button>
+                                            <button onClick={() => copyMatchLogText(title, rows)} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs">📋 Copy Log</button>
+                                            <button onClick={() => { setArchivesModalOpen(true); setViewingArchiveId(null); }} className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs">📚 Past Archives ({savedArchives.length})</button>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                                        <div className="flex items-center gap-2">
+                                            <label className="text-xs font-black uppercase opacity-75">Filter by Student:</label>
+                                            <select value={logFilterPlayer} onChange={(e) => setLogFilterPlayer(e.target.value)}
+                                                className={`border-2 rounded-xl px-3 py-2 text-sm font-black ${dark ? 'bg-slate-800 border-slate-600 text-white' : 'bg-white border-slate-300 text-slate-800'}`}>
+                                                <option value="all">All Trainers ({players.length})</option>
+                                                {standings.map((p) => (
+                                                    <option key={p.id} value={p.id}>{p.name} ({p.wins}-{p.losses}-{p.ties})</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <span className={`text-xs font-black ${mutedText}`}>Showing {rows.length} match{rows.length === 1 ? '' : 'es'}</span>
+                                    </div>
+
+                                    <div className="overflow-x-auto rounded-2xl border-2 border-slate-500/30">
+                                        <table className="w-full text-left border-collapse text-sm">
+                                            <thead>
+                                                <tr className="bg-slate-800 text-white uppercase text-[11px] tracking-widest">
+                                                    <th className="p-3.5">Round</th>
+                                                    <th className="p-3.5">Table</th>
+                                                    <th className="p-3.5">Trainer 1</th>
+                                                    <th className="p-3.5">Trainer 2</th>
+                                                    <th className="p-3.5">Outcome</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {rows.map((r) => (
+                                                    <tr key={`${r.stage}_${r.roundLabel}_${r.id}`} className="border-b border-slate-500/20 font-bold">
+                                                        <td className="p-3.5 font-black whitespace-nowrap">{r.stage === 'Playoffs' ? '🏆 ' : ''}{r.roundLabel}</td>
+                                                        <td className="p-3.5 opacity-75 whitespace-nowrap">{r.stage === 'Swiss' ? `Table ${r.table}` : r.stage}</td>
+                                                        <td className={`p-3.5 capitalize ${r.result === 'p1' || r.result === 'bye' ? 'text-emerald-500 font-black' : ''}`}>
+                                                            {r.p1Name} <span className="text-[11px] opacity-60">({r.p1Pokemon})</span>
+                                                        </td>
+                                                        <td className={`p-3.5 capitalize ${r.result === 'p2' ? 'text-emerald-500 font-black' : ''}`}>
+                                                            {r.p2Name}{r.p2Pokemon ? <span className="text-[11px] opacity-60"> ({r.p2Pokemon})</span> : ''}
+                                                        </td>
+                                                        <td className="p-3.5 whitespace-nowrap">
+                                                            {r.outcome === 'Win' && <span className="bg-emerald-500/20 text-emerald-500 px-3 py-1 rounded-full text-xs font-black">⭐ {r.winner} Won{r.gameScore ? ` (${r.gameScore})` : ''}</span>}
+                                                            {r.outcome === 'Draw' && <span className="bg-amber-400/20 text-amber-500 px-3 py-1 rounded-full text-xs font-black">🤝 Draw</span>}
+                                                            {r.outcome === 'Bye' && <span className="bg-blue-500/20 text-blue-400 px-3 py-1 rounded-full text-xs font-black">Free Win (Bye)</span>}
+                                                            {r.outcome === 'Pending' && <span className="opacity-50 text-xs">Pending</span>}
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            );
+                        })()}
                     </div>
                 </div>
             );

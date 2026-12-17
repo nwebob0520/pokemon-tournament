@@ -238,6 +238,17 @@ test('Top 2 bracket, Swiss-only Hall of Fame, awards for every trainer, and summ
 
   const summary = E.formatShareableSummary('Kids Cup', pod, st, { rounds: 3 });
   assert(summary.includes('🥇') && summary.includes('Kids Cup') && summary.includes(st[0].name));
+
+  const logRows = E.buildMatchLogRows(ps, rounds, b2);
+  // 6 players * 3 rounds = 9 swiss matches + 1 final = 10 rows
+  assert.strictEqual(logRows.length, 10);
+  assert.strictEqual(logRows.filter((r) => r.stage === 'Swiss').length, 9);
+  assert.strictEqual(logRows.filter((r) => r.stage === 'Playoffs').length, 1);
+  const csv = E.formatMatchLogCSV('Kids Cup', logRows);
+  assert(csv.startsWith('Tournament,Stage,Round,Table,Trainer 1'));
+  assert(csv.includes('Grand Championship'));
+  const txt = E.formatMatchLogText('Kids Cup', logRows);
+  assert(txt.includes('Round 1') && txt.includes('Winner:'));
 });
 
 console.log(`\n${passed} tests passed`);

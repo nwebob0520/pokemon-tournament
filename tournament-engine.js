@@ -286,9 +286,92 @@
     return out.join('\n');
   }
 
+  function buildMatchLogRows(players, swissRounds, bracket) {
+    const byId = new Map((players || []).map((p) => [p.id, p]));
+    const rows = [];
+    (swissRounds || []).forEach((round, ri) => {
+      round.forEach((m) => {
+        const p1 = byId.get(m.p1);
+        const p2 = m.p2 ? byId.get(m.p2) : null;
+        let outcome = 'Pending', winner = '', loser = '';
+        if (m.result === 'bye') { outcome = 'Bye'; winner = p1 ? p1.name : ''; }
+        else if (m.result === 'p1') { outcome = 'Win'; winner = p1 ? p1.name : ''; loser = p2 ? p2.name : ''; }
+        else if (m.result === 'p2') { outcome = 'Win'; winner = p2 ? p2.name : ''; loser = p1 ? p1.name : ''; }
+        else if (m.result === 'tie') { outcome = 'Draw'; }
+        rows.push({
+          id: m.id, stage: 'Swiss', roundLabel: `Round ${ri + 1}`, table: m.table || '',
+          p1Id: m.p1 || null, p1Name: p1 ? p1.name : 'TBD', p1Pokemon: p1?.pokemon?.name || '',
+          p2Id: m.p2 || null, p2Name: p2 ? p2.name : (m.result === 'bye' ? 'BYE' : 'TBD'), p2Pokemon: p2?.pokemon?.name || '',
+          result: m.result, outcome, winner, loser, gameScore: '',
+        });
+      });
+    });
+    if (bracket && !bracket.isSwissOnly) {
+      const stages = [
+        ['quarters', 'Quarterfinals'],
+        ['semis', 'Semifinals'],
+        ['thirdPlace', 'Bronze Match'],
+        ['finals', 'Grand Championship'],
+      ];
+      stages.forEach(([key, stageLabel]) => {
+        (bracket[key] || []).forEach((m) => {
+          if (!m.p1 && !m.p2) return;
+          const p1 = m.p1 ? byId.get(m.p1) : null;
+          const p2 = m.p2 ? byId.get(m.p2) : null;
+          const winner = m.result === 'p1' ? (p1?.name || '') : m.result === 'p2' ? (p2?.name || '') : '';
+          const loser = m.result === 'p1' ? (p2?.name || '') : m.result === 'p2' ? (p1?.name || '') : '';
+          rows.push({
+            id: m.id, stage: 'Playoffs', roundLabel: m.label || stageLabel, table: stageLabel,
+            p1Id: m.p1 || null, p1Name: p1 ? p1.name : 'TBD', p1Pokemon: p1?.pokemon?.name || '',
+            p2Id: m.p2 || null, p2Name: p2 ? p2.name : 'TBD', p2Pokemon: p2?.pokemon?.name || '',
+            result: m.result, outcome: m.result ? 'Win' : 'Pending', winner, loser, gameScore: m.gameScore || '',
+          });
+        });
+      });
+    }
+    return rows;
+  }
+
+  function csvCell(v) {
+    const s = String(v == null ? '' : v);
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  function formatMatchLogCSV(title, rows) {
+    const header = ['Tournament', 'Stage', 'Round', 'Table', 'Trainer 1', 'Partner 1', 'Trainer 2', 'Partner 2', 'Outcome', 'Winner', 'Loser', 'Score'];
+    const lines = [header.map(csvCell).join(',')];
+    (rows || []).forEach((r) => {
+      lines.push([
+        title, r.stage, r.roundLabel, r.table, r.p1Name, r.p1Pokemon,
+        r.p2Name, r.p2Pokemon, r.outcome, r.winner, r.loser, r.gameScore,
+      ].map(csvCell).join(','));
+    });
+    return lines.join('\r\n');
+  }
+
+  function formatMatchLogText(title, rows) {
+    const out = [`📜 ${title} — Match History`, ''];
+    let lastRound = '';
+    (rows || []).forEach((r) => {
+      const grp = `${r.stage === 'Playoffs' ? '🏆 ' : ''}${r.roundLabel}`;
+      if (grp !== lastRound) {
+        if (lastRound) out.push('');
+        out.push(`=== ${grp} ===`);
+        lastRound = grp;
+      }
+      const tbl = r.stage === 'Swiss' ? `Table ${r.table}: ` : '';
+      if (r.outcome === 'Bye') out.push(`${tbl}${r.p1Name} — BYE (+3 pts)`);
+      else if (r.outcome === 'Draw') out.push(`${tbl}${r.p1Name} vs ${r.p2Name} → Draw`);
+      else if (r.outcome === 'Win') out.push(`${tbl}${r.p1Name} vs ${r.p2Name} → Winner: ${r.winner}${r.gameScore ? ` (${r.gameScore})` : ''}`);
+      else out.push(`${tbl}${r.p1Name} vs ${r.p2Name} → Pending`);
+    });
+    return out.join('\n');
+  }
+
   return {
     shuffleArray, recommendedRounds, calculateStandings, generateNextSwissRound, reshuffleRoundPairings,
     shuffleRoundTablesOnly, updateSwissMatchResult, createPlayoffBracket, updateBracketResult,
     createSwissChampionBracket, getFinalPodium, computeAwards, formatShareableSummary,
+    buildMatchLogRows, formatMatchLogCSV, formatMatchLogText,
   };
 });
