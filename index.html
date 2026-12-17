@@ -79,6 +79,7 @@
         const E = window.TournamentEngine;
         const SFX = window.SoundStudio;
         const STORAGE_KEY = 'poke_league_stadium_v1';
+        const ROSTERS_KEY = 'poke_league_nwe_rosters_v1';
         const LIVE_CHANNEL = 'pokemon_league_live_v1';
         const IS_PROJECTOR_WINDOW = new URLSearchParams(window.location.search).get('projector') === '1';
         const uid = () => 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
@@ -109,6 +110,21 @@
             const saved = useMemo(() => {
                 try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch (e) { return {}; }
             }, []);
+
+            const savedRosters = useMemo(() => {
+                try {
+                    const r = JSON.parse(localStorage.getItem(ROSTERS_KEY));
+                    return {
+                        classes: Array.isArray(r?.classes) ? r.classes : [],
+                        studentMemory: r?.studentMemory && typeof r.studentMemory === 'object' ? r.studentMemory : {},
+                    };
+                } catch (e) { return { classes: [], studentMemory: {} }; }
+            }, []);
+
+            const [savedClasses, setSavedClasses] = useState(savedRosters.classes);
+            const [studentMemory, setStudentMemory] = useState(savedRosters.studentMemory);
+            const [classNameInput, setClassNameInput] = useState('');
+            const [studentBankOpen, setStudentBankOpen] = useState(false);
 
             const [title, setTitle] = useState(saved.title || 'New World English — Pokémon League');
             const [theme, setTheme] = useState(saved.theme || 'daylight'); // 'daylight' | 'arena'
@@ -177,6 +193,93 @@
                     }).catch(() => {});
                 return () => { mounted = false; };
             }, []);
+
+            useEffect(() => {
+                if (IS_PROJECTOR_WINDOW) return;
+                try {
+                    localStorage.setItem(ROSTERS_KEY, JSON.stringify({ classes: savedClasses, studentMemory }));
+                } catch (e) {}
+            }, [savedClasses, studentMemory]);
+
+            const rememberStudents = (trainerList) => {
+                if (!trainerList || trainerList.length === 0) return;
+                setStudentMemory((prev) => {
+                    const next = { ...prev };
+                    trainerList.forEach((t) => {
+                        if (t?.name && t?.pokemon) {
+                            next[t.name.trim().toLowerCase()] = { name: t.name.trim(), pokemon: t.pokemon };
+                        }
+                    });
+                    return next;
+                });
+            };
+
+            const saveCurrentClass = () => {
+                const label = classNameInput.trim();
+                if (!label) return showToast('Type a class name first (e.g. Board Game Club A)!', 'warning');
+                if (players.length === 0) return showToast('Register at least 1 student before saving a class!', 'warning');
+                const trainers = players.map((p) => ({ name: p.name, pokemon: p.pokemon }));
+                rememberStudents(trainers);
+                setSavedClasses((prev) => {
+                    const idx = prev.findIndex((c) => c.name.toLowerCase() === label.toLowerCase());
+                    const entry = { id: idx >= 0 ? prev[idx].id : uid(), name: label, updatedAt: Date.now(), trainers };
+                    if (idx >= 0) return prev.map((c, i) => (i === idx ? entry : c));
+                    return [entry, ...prev];
+                });
+                setClassNameInput('');
+                SFX.play('heal', soundEnabled);
+                showToast(`💾 Saved "${label}" (${trainers.length} students) on this computer!`, 'success');
+            };
+
+            const loadSavedClass = (cls, mode = 'replace') => {
+                const existing = mode === 'append' ? new Set(players.map((p) => p.name.toLowerCase())) : new Set();
+                const incoming = cls.trainers
+                    .filter((t) => !existing.has(t.name.toLowerCase()))
+                    .map((t) => ({ id: uid(), name: t.name, dropped: false, pokemon: t.pokemon }));
+                if (mode === 'replace') {
+                    setPlayers(incoming);
+                    showToast(`📂 Loaded "${cls.name}" (${incoming.length} students)!`, 'success');
+                } else {
+                    if (incoming.length === 0) return showToast(`Everyone from "${cls.name}" is already in the roster!`, 'info');
+                    setPlayers((prev) => [...prev, ...incoming]);
+                    showToast(`➕ Added ${incoming.length} students from "${cls.name}"!`, 'success');
+                }
+                SFX.play('dex', soundEnabled);
+            };
+
+            const deleteSavedClass = (clsId) => {
+                setSavedClasses((prev) => prev.filter((c) => c.id !== clsId));
+                SFX.play('click', soundEnabled);
+                showToast('Removed saved class.', 'info');
+            };
+
+            const exportRostersFile = () => {
+                const blob = new Blob([JSON.stringify({ classes: savedClasses, studentMemory }, null, 2)], { type: 'application/json' });
+                const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'nwe-pokemon-classes.json'; a.click();
+                showToast('⬇️ Downloaded nwe-pokemon-classes.json!', 'success');
+            };
+
+            const importRostersFile = (file) => {
+                if (!file) return;
+                const rd = new FileReader();
+                rd.onload = () => {
+                    try {
+                        const d = JSON.parse(rd.result);
+                        const incClasses = Array.isArray(d.classes) ? d.classes : [];
+                        const incMem = d.studentMemory && typeof d.studentMemory === 'object' ? d.studentMemory : {};
+                        if (incClasses.length === 0 && Object.keys(incMem).length === 0) throw new Error('empty');
+                        setSavedClasses((prev) => {
+                            const byName = new Map(prev.map((c) => [c.name.toLowerCase(), c]));
+                            incClasses.forEach((c) => { if (c?.name && Array.isArray(c.trainers)) byName.set(c.name.toLowerCase(), c); });
+                            return [...byName.values()];
+                        });
+                        setStudentMemory((prev) => ({ ...prev, ...incMem }));
+                        SFX.play('heal', soundEnabled);
+                        showToast(`⬆️ Imported ${incClasses.length} class(es) & ${Object.keys(incMem).length} student partner(s)!`, 'success');
+                    } catch (e) { showToast('Could not read that classes file.', 'warning'); }
+                };
+                rd.readAsText(file);
+            };
 
             useEffect(() => {
                 if (IS_PROJECTOR_WINDOW) return;
@@ -359,18 +462,30 @@
                 try {
                     const usedIds = players.map((p) => p.pokemon.dexId || p.pokemon.id);
                     const created = [];
+                    let rememberedCount = 0;
                     for (let i = 0; i < parsed.length; i++) {
                         const item = parsed[i];
-                        const rollShiny = guaranteeShiny || (!item.specificPoke && Math.random() < 0.08);
-                        const pokemon = await D.fetchPokemonData(item.specificPoke, rollShiny, usedIds);
+                        const mem = !item.specificPoke ? studentMemory[item.trainerName.toLowerCase()] : null;
+                        let pokemon;
+                        if (mem && mem.pokemon) {
+                            pokemon = guaranteeShiny && !mem.pokemon.isShiny
+                                ? { ...mem.pokemon, isShiny: true, sprite: mem.pokemon.shinySprite || mem.pokemon.sprite, art: mem.pokemon.shinyArt || mem.pokemon.art }
+                                : mem.pokemon;
+                            rememberedCount++;
+                        } else {
+                            const rollShiny = guaranteeShiny || (!item.specificPoke && Math.random() < 0.08);
+                            pokemon = await D.fetchPokemonData(item.specificPoke, rollShiny, usedIds);
+                            if (pokemon.notFound) showToast(`Couldn't find "${pokemon.notFound}", assigned ${pokemon.name}!`, 'warning');
+                        }
                         usedIds.push(pokemon.dexId || pokemon.id);
-                        if (pokemon.notFound) showToast(`Couldn't find "${pokemon.notFound}", assigned ${pokemon.name}!`, 'warning');
                         created.push({ id: uid(), name: item.trainerName, dropped: false, pokemon });
                     }
+                    rememberStudents(created);
                     const foundShiny = created.some((p) => p.pokemon.isShiny);
                     SFX.play(foundShiny ? 'shiny' : 'heal', soundEnabled);
                     if (created.length === 1) SFX.playCry(created[0].pokemon.dexId || created[0].pokemon.id, soundEnabled);
-                    if (foundShiny) showToast('✨ Shiny Partner Pokémon registered!', 'success');
+                    if (rememberedCount > 0) showToast(`🧠 Remembered ${rememberedCount} returning student partner${rememberedCount > 1 ? 's' : ''}!`, 'success');
+                    else if (foundShiny) showToast('✨ Shiny Partner Pokémon registered!', 'success');
                     setPlayers((prev) => [...prev, ...created]);
                     setPlayerInput('');
                     setCustomPartnerInput('');
@@ -399,10 +514,12 @@
                 setIsFetching(true);
                 try {
                     const newPoke = await D.fetchPokemonData(selectedIdOrName, forceShiny, []);
+                    const targetObj = players.find((p) => p.id === partnerModalTarget);
+                    if (targetObj) rememberStudents([{ name: targetObj.name, pokemon: newPoke }]);
                     setPlayers((prev) => prev.map((p) => (p.id === partnerModalTarget ? { ...p, pokemon: newPoke } : p)));
                     SFX.play(newPoke.isShiny ? 'shiny' : 'dex', soundEnabled);
                     SFX.playCry(newPoke.dexId || newPoke.id, soundEnabled);
-                    showToast(`Partner updated to ${newPoke.name}${newPoke.isShiny ? ' ✨' : ''}!`, 'success');
+                    showToast(`Partner updated to ${newPoke.name}${newPoke.isShiny ? ' ✨' : ''}! (Remembered locally)`, 'success');
                 } finally {
                     setIsFetching(false);
                     setPartnerModalTarget(null);
@@ -414,15 +531,14 @@
                 setPlayers((prev) => prev.map((p) => {
                     if (p.id !== playerId) return p;
                     const next = !p.pokemon.isShiny;
-                    SFX.play(next ? 'shiny' : 'click', soundEnabled);
-                    return {
-                        ...p,
-                        pokemon: {
-                            ...p.pokemon, isShiny: next,
-                            sprite: next ? p.pokemon.shinySprite : p.pokemon.normalSprite,
-                            art: next ? p.pokemon.shinyArt : p.pokemon.normalArt,
-                        },
+                    const updatedPoke = {
+                        ...p.pokemon, isShiny: next,
+                        sprite: next ? p.pokemon.shinySprite : p.pokemon.normalSprite,
+                        art: next ? p.pokemon.shinyArt : p.pokemon.normalArt,
                     };
+                    rememberStudents([{ name: p.name, pokemon: updatedPoke }]);
+                    SFX.play(next ? 'shiny' : 'click', soundEnabled);
+                    return { ...p, pokemon: updatedPoke };
                 }));
             };
 
@@ -806,6 +922,60 @@
                                         </label>
                                         <button onClick={() => { setView('setup'); setMenuModal(false); }} className="py-3 rounded-xl bg-slate-200 text-slate-800 font-black">⚙️ View Setup Screen</button>
                                         <button onClick={confirmReset} className="py-3 rounded-xl bg-red-100 text-red-700 font-black">🗑️ New League (Reset)</button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Local Student Partner Bank Modal */}
+                        {studentBankOpen && (
+                            <div className="no-print fixed inset-0 z-[58] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setStudentBankOpen(false)}>
+                                <div role="dialog" aria-label="Remembered Students on This Computer" className={`rounded-3xl max-w-2xl w-full p-6 border-4 border-yellow-400 shadow-2xl max-h-[85vh] flex flex-col ${dark ? 'bg-slate-900 text-white' : 'bg-white text-slate-800'}`} onClick={(e) => e.stopPropagation()}>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <h3 className="text-2xl font-black">🧠 Remembered Students ({Object.keys(studentMemory).length})</h3>
+                                        <button onClick={() => setStudentBankOpen(false)} className="text-2xl font-black opacity-60 hover:opacity-100">✕</button>
+                                    </div>
+                                    <p className={`text-xs font-bold mb-4 ${mutedText}`}>Saved locally on this computer. Typing any student's name automatically gives them their favorite Pokémon partner!</p>
+                                    <div className="overflow-y-auto space-y-2 flex-1 pr-1">
+                                        {Object.values(studentMemory).length === 0 && (
+                                            <div className="text-center py-10 opacity-50 font-bold">No students remembered yet. Register students and pick their partners to build your local bank!</div>
+                                        )}
+                                        {Object.entries(studentMemory)
+                                            .sort((a, b) => a[1].name.localeCompare(b[1].name))
+                                            .map(([key, entry]) => {
+                                                const alreadyIn = players.some((p) => p.name.toLowerCase() === key);
+                                                return (
+                                                    <div key={key} className={`flex items-center justify-between p-2.5 rounded-xl border-2 ${subBg}`}>
+                                                        <div className="flex items-center gap-3 min-w-0">
+                                                            <SafeImg src={entry.pokemon.sprite} className={`w-10 h-10 object-contain shrink-0 ${entry.pokemon.isShiny ? 'shiny-glow' : ''}`} />
+                                                            <div className="min-w-0">
+                                                                <div className="font-black capitalize truncate">{entry.name} {entry.pokemon.isShiny && '✨'}</div>
+                                                                <div className="text-xs font-bold capitalize opacity-70">{entry.pokemon.name}</div>
+                                                            </div>
+                                                        </div>
+                                                        <div className="flex items-center gap-1.5 shrink-0">
+                                                            <button disabled={alreadyIn} onClick={() => {
+                                                                setPlayers((prev) => [...prev, { id: uid(), name: entry.name, dropped: false, pokemon: entry.pokemon }]);
+                                                                SFX.play('dex', soundEnabled);
+                                                            }} className={`px-3 py-1.5 rounded-lg text-xs font-black ${alreadyIn ? 'bg-emerald-500/20 text-emerald-500' : 'bg-blue-600 hover:bg-blue-500 text-white'}`}>
+                                                                {alreadyIn ? '✓ In Roster' : '+ Add'}
+                                                            </button>
+                                                            <button title="Forget student" onClick={() => setStudentMemory((prev) => { const n = { ...prev }; delete n[key]; return n; })}
+                                                                className="px-2 py-1.5 rounded-lg text-xs font-black text-red-500 hover:bg-red-500/10">✕</button>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                    </div>
+                                    <div className="mt-4 pt-3 border-t border-slate-500/20 flex justify-between items-center gap-2">
+                                        <div className="flex gap-2">
+                                            <button onClick={exportRostersFile} className="px-3 py-2 rounded-xl bg-blue-600 text-white font-black text-xs">⬇️ Export File</button>
+                                            <label className="px-3 py-2 rounded-xl bg-slate-500/20 font-black text-xs cursor-pointer">
+                                                ⬆️ Import File
+                                                <input type="file" accept="application/json" className="hidden" onChange={(e) => importRostersFile(e.target.files[0])} />
+                                            </label>
+                                        </div>
+                                        <button onClick={() => setStudentBankOpen(false)} className="px-4 py-2 rounded-xl bg-yellow-400 text-slate-950 font-black text-xs">Done</button>
                                     </div>
                                 </div>
                             </div>
@@ -1206,6 +1376,55 @@
                                     <div className="flex justify-between items-center text-xs font-black mt-2 opacity-70">
                                         <span>💡 Click 🔊 to hear a partner's real Pokémon cry!</span>
                                         <span>Total: {players.length} Trainers</span>
+                                    </div>
+
+                                    {/* Local Saved Classes & Student Partner Memory */}
+                                    <div className={`mt-4 p-4 rounded-2xl border-[3px] ${subBg}`}>
+                                        <div className="flex flex-wrap justify-between items-center gap-2 mb-2.5">
+                                            <div className="font-black text-xs uppercase tracking-wider flex items-center gap-1.5">
+                                                💾 Saved Classes <span className="text-[10px] font-bold opacity-60 normal-case">(stays on this computer)</span>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <button type="button" onClick={() => setStudentBankOpen(true)}
+                                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black">
+                                                    🧠 Student Bank ({Object.keys(studentMemory).length})
+                                                </button>
+                                                <button type="button" onClick={exportRostersFile} title="Save classes & student partners to a file on your computer"
+                                                    className="px-2.5 py-1 rounded-lg bg-slate-500/20 hover:bg-slate-500/30 text-[11px] font-black">⬇️ File</button>
+                                                <label title="Load classes from a saved file"
+                                                    className="px-2.5 py-1 rounded-lg bg-slate-500/20 hover:bg-slate-500/30 text-[11px] font-black cursor-pointer">
+                                                    ⬆️ File
+                                                    <input type="file" accept="application/json" className="hidden" onChange={(e) => importRostersFile(e.target.files[0])} />
+                                                </label>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex gap-2 mb-2.5">
+                                            <input type="text" value={classNameInput} onChange={(e) => setClassNameInput(e.target.value)}
+                                                onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), saveCurrentClass())}
+                                                placeholder="Class name (e.g. Board Game Club A, Woodstock)..."
+                                                className={`flex-1 border-2 px-3 py-2 rounded-xl font-bold text-xs outline-none focus:border-yellow-400 ${dark ? 'bg-slate-900 border-slate-600 text-white' : 'bg-white border-slate-300 text-slate-700'}`} />
+                                            <button type="button" onClick={saveCurrentClass}
+                                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase shrink-0">
+                                                💾 Save Class
+                                            </button>
+                                        </div>
+
+                                        {savedClasses.length > 0 ? (
+                                            <div className="flex flex-wrap gap-2">
+                                                {savedClasses.map((cls) => (
+                                                    <div key={cls.id} className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border-2 text-xs font-black ${dark ? 'bg-slate-900 border-slate-600' : 'bg-white border-slate-300'}`}>
+                                                        <span className="truncate max-w-[140px]" title={cls.name}>{cls.name}</span>
+                                                        <span className="text-[10px] opacity-60">({cls.trainers.length})</span>
+                                                        <button type="button" onClick={() => loadSavedClass(cls, 'replace')} className="px-2 py-0.5 rounded-lg bg-blue-600 text-white text-[10px] hover:bg-blue-500">Load</button>
+                                                        <button type="button" onClick={() => loadSavedClass(cls, 'append')} title="Add to current roster" className="px-1.5 py-0.5 rounded-lg bg-indigo-500/20 text-indigo-500 text-[10px] hover:bg-indigo-500/30">+Add</button>
+                                                        <button type="button" onClick={() => deleteSavedClass(cls.id)} title="Delete saved class" className="text-red-500 hover:bg-red-500/10 px-1 rounded text-[10px]">✕</button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <p className="text-[11px] font-bold opacity-60">Register your students &amp; pick their Pokémon above, then click <strong>Save Class</strong> so they're always 1 click away!</p>
+                                        )}
                                     </div>
                                 </div>
 
