@@ -553,7 +553,6 @@
                     rememberStudents(created);
                     const foundShiny = created.some((p) => p.pokemon.isShiny);
                     SFX.play(foundShiny ? 'shiny' : 'heal', soundEnabled);
-                    if (created.length === 1) SFX.playCry(created[0].pokemon.dexId || created[0].pokemon.id, soundEnabled);
                     if (rememberedCount > 0) showToast(`🧠 Remembered ${rememberedCount} returning student partner${rememberedCount > 1 ? 's' : ''}!`, 'success');
                     else if (foundShiny) showToast('✨ Shiny Partner Pokémon registered!', 'success');
                     setPlayers((prev) => [...prev, ...created]);
@@ -588,7 +587,6 @@
                     if (targetObj) rememberStudents([{ name: targetObj.name, pokemon: newPoke }]);
                     setPlayers((prev) => prev.map((p) => (p.id === partnerModalTarget ? { ...p, pokemon: newPoke } : p)));
                     SFX.play(newPoke.isShiny ? 'shiny' : 'dex', soundEnabled);
-                    SFX.playCry(newPoke.dexId || newPoke.id, soundEnabled);
                     showToast(`Partner updated to ${newPoke.name}${newPoke.isShiny ? ' ✨' : ''}! (Remembered locally)`, 'success');
                 } finally {
                     setIsFetching(false);
@@ -884,7 +882,7 @@
                                     <div className="dex-screen-grid border-4 border-slate-700 rounded-2xl p-3 flex-1 min-h-0 overflow-y-auto">
                                         <div className="flex justify-between items-center mb-2.5 px-1 text-[11px] font-black uppercase tracking-widest text-cyan-400">
                                             <span>{partnerSearchQuery.trim() ? `Search Results (${displayedPokedexEntries.length})` : `${activeRegionObj.label} (${displayedPokedexEntries.length})`}</span>
-                                            <span>{dexShinyMode ? '✨ SHINY MODE' : 'CLICK TO SELECT + HEAR CRY 🔊'}</span>
+                                            <span>{dexShinyMode ? '✨ SHINY MODE' : 'CLICK ANY POKÉMON TO SELECT'}</span>
                                         </div>
                                         <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-2">
                                             {displayedPokedexEntries.map((item) => (
